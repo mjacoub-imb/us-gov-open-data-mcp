@@ -11,7 +11,7 @@ export default {
   description: "Population, demographics, income, housing, business data from ACS, Decennial Census",
   auth: { envVar: "CENSUS_API_KEY", signup: "https://api.census.gov/data/key_signup.html" },
   workflow: "census_search_variables to find variable codes → census_query with dataset, variables, geography",
-  tips: "Common variables: NAME, B01001_001E (population), B19013_001E (median income), B25077_001E (home value). Datasets: 2023/acs/acs1 (1yr), 2023/acs/acs5 (5yr), 2020/dec/pl (Decennial).",
+  tips: "Common variables: NAME, B01001_001E (population), B19013_001E (median income), B25077_001E (home value). Datasets: <year>/acs/acs1 (1yr), <year>/acs/acs5 (5yr), 2020/dec/pl (Decennial); ACS year Y is released ~Sept of Y+1, so use the newest (census_population finds it automatically). State geography accepts FIPS ('state:26') or USPS code ('state:MI').",
   domains: ["economy", "housing", "education"],
   crossRef: [
     { question: "spending/budget", route: "census_population (population for per-capita spending)" },

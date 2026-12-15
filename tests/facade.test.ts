@@ -411,3 +411,39 @@ describe("TOOL_MODES", () => {
     expect([...TOOL_MODES]).toEqual(["full", "grouped"]);
   });
 });
+
+// ─── Unknown parameters ───────────────────────────────────────────────
+
+describe("validateToolArgs: unknown parameters", () => {
+  // Regression: fr_search_rules takes `keyword`; called with `query` the key
+  // was silently stripped and the tool returned the 10,000 newest documents
+  // as if they were search results.
+  const tool = { parameters: z.object({ keyword: z.string().optional(), per_page: z.number().optional() }) };
+
+  it("rejects a misnamed key and lists the accepted ones", async () => {
+    const result = await validateToolArgs(tool, { query: "transmission" }, "fr_search_rules", "params");
+    expect("error" in result).toBe(true);
+    const msg = (result as { error: string }).error;
+    expect(msg).toContain("unknown parameter(s) 'query'");
+    expect(msg).toContain("Accepted parameters: keyword, per_page");
+  });
+
+  it("still accepts correctly named keys", async () => {
+    const result = await validateToolArgs(tool, { keyword: "transmission" }, "fr_search_rules", "params");
+    expect(result).toEqual({ value: { keyword: "transmission" } });
+  });
+
+  it("accepts every real operation's own declared keys (no false positives)", async () => {
+    for (const mod of realModules) {
+      for (const t of mod.tools) {
+        const shape = (t.parameters as unknown as { shape?: Record<string, unknown> })?.shape;
+        if (!shape) continue;
+        // Every declared key present (values may fail type checks; that's fine,
+        // only the unknown-key guard is under test here).
+        const args = Object.fromEntries(Object.keys(shape).map(k => [k, undefined]));
+        const result = await validateToolArgs(t, args, t.name, "params");
+        if ("error" in result) expect(result.error).not.toContain("unknown parameter");
+      }
+    }
+  });
+});

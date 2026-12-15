@@ -41,7 +41,10 @@ export interface Award {
 
 /** Award Search Result. */
 export interface AwardSearchResult {
-  total: number;
+  /** Total matches, when the API reports one. spending_by_award does not (it pages with hasNext), so this is usually null. */
+  total: number | null;
+  /** Whether another page of results exists. */
+  hasNext: boolean;
   awards: Award[];
 }
 
@@ -100,6 +103,9 @@ export const awardTypes: Record<string, string[]> = {
   insurance: ["09"],
   other: ["11"],
 };
+
+/** Award group used by searchAwards when the caller doesn't pick one. */
+export const DEFAULT_AWARD_GROUP = "contracts";
 
 /** Common toptier agency codes. */
 export const agencyCodes = {
@@ -173,10 +179,12 @@ export async function searchAwards(params: {
   const filters: Record<string, unknown> = {};
 
   if (params.keyword) filters.keywords = [params.keyword];
-  // award_type_codes is required by the API — default to all types
-  filters.award_type_codes = params.awardType
-    ? resolveAwardTypeCodes(params.awardType)
-    : [...awardTypes.contracts, ...awardTypes.grants, ...awardTypes.loans, ...awardTypes.direct_payments, ...awardTypes.insurance, ...awardTypes.other];
+  // award_type_codes is required by /search/spending_by_award/, and the API
+  // rejects (HTTP 422) any list that mixes groups ("'award_type_codes' must
+  // only contain types from one group"). The old default concatenated every
+  // group, so every call without award_type failed. Default to contracts,
+  // the group a company-diligence search almost always means.
+  filters.award_type_codes = resolveAwardTypeCodes(params.awardType || DEFAULT_AWARD_GROUP);
   if (params.agency) filters.agencies = [{ type: "awarding", tier: "toptier", name: params.agency }];
   if (params.recipient) filters.recipient_search_text = [params.recipient];
   if (params.state) filters.place_of_performance_locations = [{ country: "USA", state: params.state.toUpperCase() }];
@@ -205,12 +213,13 @@ export async function searchAwards(params: {
     order: "desc",
   };
 
-  const res = await api.post<{ results?: Record<string, unknown>[]; page_metadata?: { total?: number } }>(
+  const res = await api.post<{ results?: Record<string, unknown>[]; page_metadata?: { total?: number; hasNext?: boolean } }>(
     "/search/spending_by_award/", body,
   );
 
   return {
-    total: res.page_metadata?.total ?? 0,
+    total: res.page_metadata?.total ?? null,
+    hasNext: res.page_metadata?.hasNext ?? false,
     awards: (res.results ?? []).map(r => ({
       recipientName: (r["Recipient Name"] as string) || null,
       awardAmount: Number(r["Award Amount"] || 0),

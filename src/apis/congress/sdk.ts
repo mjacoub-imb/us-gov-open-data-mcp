@@ -109,13 +109,42 @@ export const congressNumbers = {
 
 // ─── Public API ──────────────────────────────────────────────────────
 
+/** Default and maximum number of bills scanned for a keyword search. */
+export const BILL_SCAN_DEFAULT = 1000;
+export const BILL_SCAN_MAX = 2500;
+const BILL_PAGE_SIZE = 250; // Congress.gov API's per-request maximum
+
 /**
- * Search/list bills by congress number and/or bill type.
+ * Keep the bills whose title contains every term of `query` (case-insensitive,
+ * AND semantics). A quoted phrase ("pipeline safety") is matched as one term.
  *
- * NOTE: The Congress.gov API v3 does NOT support text/keyword search on the /bill endpoint.
- * The `query` parameter is accepted but used for client-side title filtering only.
- * To find specific bills, use `getBillDetails()` with known bill numbers, or browse
- * by congress/bill_type and filter results.
+ * AND, not OR: with OR, "pipeline safety" matched every bill with "safety"
+ * anywhere in its title, burying the relevant ones.
+ */
+export function filterBillsByQuery<T extends { title?: string }>(bills: T[], query: string): T[] {
+  const terms: string[] = [];
+  const re = /"([^"]+)"|(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(query.toLowerCase())) !== null) {
+    const t = (m[1] ?? m[2]).trim();
+    if (t) terms.push(t);
+  }
+  if (!terms.length) return bills;
+  return bills.filter(b => {
+    const title = (b.title ?? "").toLowerCase();
+    return terms.every(t => title.includes(t));
+  });
+}
+
+/**
+ * List or keyword-search bills.
+ *
+ * The Congress.gov API has no text search. A keyword query is therefore
+ * answered by paging through bills (most recently updated first, 250 per
+ * request) and matching titles locally, up to `scanLimit` bills. Earlier this
+ * scanned only `limit * 5` (100 by default) bills, so most topical searches
+ * came back empty. `scanned` reports how many bills were actually checked so
+ * callers can tell "no match" from "not reached".
  */
 export async function searchBills(opts: {
   query?: string;
@@ -126,7 +155,8 @@ export async function searchBills(opts: {
   fromDateTime?: string;
   toDateTime?: string;
   sort?: string;
-} = {}): Promise<{ bills: CongressBill[] }> {
+  scanLimit?: number;
+} = {}): Promise<{ bills: CongressBill[]; scanned?: number; exhausted?: boolean }> {
   let path: string;
   if (opts.congress) {
     path = `/bill/${opts.congress}`;
@@ -136,32 +166,44 @@ export async function searchBills(opts: {
     path = "/bill";
   }
 
-  // Fetch more if we need to filter client-side
-  const fetchLimit = opts.query ? Math.min((opts.limit ?? 20) * 5, 250) : (opts.limit ?? 20);
-
-  const params = qp({
-    limit: fetchLimit,
-    offset: opts.offset ?? 0,
+  const limit = opts.limit ?? 20;
+  const baseParams = {
     sort: opts.sort ?? "updateDate+desc",
     fromDateTime: opts.fromDateTime,
     toDateTime: opts.toDateTime,
-  });
+  };
 
-  const res = await api.get<{ bills?: CongressBill[] }>(path, params);
-
-  let bills = res.bills ?? [];
-
-  // Client-side keyword filtering since the API doesn't support text search
-  if (opts.query) {
-    const terms = opts.query.toLowerCase().split(/\s+/).filter(Boolean);
-    bills = bills.filter(b => {
-      const title = (b.title ?? "").toLowerCase();
-      return terms.some(t => title.includes(t));
-    });
-    bills = bills.slice(0, opts.limit ?? 20);
+  if (!opts.query) {
+    const res = await api.get<{ bills?: CongressBill[] }>(
+      path,
+      qp({ ...baseParams, limit, offset: opts.offset ?? 0 }),
+    );
+    return { bills: res.bills ?? [] };
   }
 
-  return { bills };
+  const scanLimit = Math.min(Math.max(opts.scanLimit ?? BILL_SCAN_DEFAULT, 1), BILL_SCAN_MAX);
+  let offset = opts.offset ?? 0;
+  let scanned = 0;
+  let exhausted = false;
+  const matches: CongressBill[] = [];
+
+  while (scanned < scanLimit && matches.length < limit) {
+    const pageSize = Math.min(BILL_PAGE_SIZE, scanLimit - scanned);
+    const res = await api.get<{ bills?: CongressBill[] }>(
+      path,
+      qp({ ...baseParams, limit: pageSize, offset }),
+    );
+    const page = res.bills ?? [];
+    scanned += page.length;
+    offset += page.length;
+    matches.push(...filterBillsByQuery(page, opts.query));
+    if (page.length < pageSize) {
+      exhausted = true;
+      break;
+    }
+  }
+
+  return { bills: matches.slice(0, limit), scanned, exhausted };
 }
 
 /** Get detailed information about a specific bill, including cosponsors with party breakdown. */

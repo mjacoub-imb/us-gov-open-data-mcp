@@ -554,6 +554,31 @@ function truncateBody(body: string, max = 300): string {
   return body.slice(0, max) + `… (truncated, ${body.length} chars total)`;
 }
 
+/**
+ * Parse a successful (2xx) response body as JSON, turning the two shapes that
+ * `JSON.parse` reports as a bare "Unexpected end of JSON input" / "Unexpected
+ * token" into errors the caller (usually an LLM) can act on:
+ *
+ * - An empty body. Several upstreams answer a query that matched nothing with
+ *   200/204 and no body at all (Census does this for an unknown geography such
+ *   as `state:MI` instead of `state:26`).
+ * - A non-JSON body (an HTML error page or plain-text message served with 200).
+ */
+export function parseJsonBody(name: string, status: number, bodyText: string): unknown {
+  if (bodyText.trim() === "") {
+    throw new Error(
+      `${name}: upstream returned an empty response (HTTP ${status}). ` +
+      `This usually means nothing matched the query: check parameter values and codes ` +
+      `(e.g. numeric FIPS geography codes, dataset year, identifiers).`,
+    );
+  }
+  try {
+    return JSON.parse(bodyText);
+  } catch {
+    throw new Error(`${name}: upstream returned a non-JSON response (HTTP ${status}): ${truncateBody(bodyText.trim())}`);
+  }
+}
+
 // ─── URL building ──────────────────────────────────────────────────────
 
 /**
@@ -707,7 +732,7 @@ export function createClient(config: ClientConfig): ApiClient {
       }
 
       const bodyText = await readBodyCapped(res, MAX_RESPONSE_BYTES);
-      const data = JSON.parse(bodyText);
+      const data = parseJsonBody(name, res.status, bodyText);
 
       // Check for API-level errors in body
       if (checkError) {

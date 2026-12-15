@@ -6,6 +6,8 @@ import { z } from "zod";
 import type { Tool } from "fastmcp";
 import {
   searchBills,
+  BILL_SCAN_DEFAULT,
+  BILL_SCAN_MAX,
   getBillDetails,
   searchMembers,
   getHouseVotes,
@@ -188,11 +190,14 @@ export const tools: Tool<any, any>[] = [
     description:
       "Search for bills in Congress by keyword, congress number, or bill type. " +
       "Returns bill number, title, sponsor, latest action, and status.\n\n" +
+      "Keyword search matches bill TITLES only, requires every word (use quotes for a phrase), and scans the most " +
+      "recently updated bills (1,000 by default, scan_limit up to 2,500). Always set congress, and narrow with " +
+      "bill_type or fromDateTime/toDateTime to reach older bills. The summary reports how many bills were scanned.\n\n" +
       "Congress numbers: 118th (2023-2024), 119th (2025-2026), 117th (2021-2022).\n" +
       "Bill types: hr (House), s (Senate), hjres, sjres, hconres, sconres, hres, sres",
     annotations: { title: "Congress: Search Bills", readOnlyHint: true },
     parameters: z.object({
-      query: z.string().optional().describe("Keyword/text search across bill titles and summaries (e.g., 'infrastructure', 'tax reform', 'climate')"),
+      query: z.string().optional().describe("Keywords matched against bill titles, all words required (e.g., 'pipeline', 'grid reliability', '\"pipeline safety\"')"),
       congress: z.number().int().optional().describe("Congress number (e.g., 119 for 2025-2026, 118 for 2023-2024). Omit to list bills across all congresses"),
       bill_type: z.enum(keysEnum(BILL_TYPES)).optional().describe("Bill type"),
       limit: z.number().int().positive().max(250).default(20).describe("Max results (default: 20)"),
@@ -200,15 +205,21 @@ export const tools: Tool<any, any>[] = [
       fromDateTime: z.string().optional().describe("Filter by update date from this timestamp. Format: YYYY-MM-DDT00:00:00Z"),
       toDateTime: z.string().optional().describe("Filter by update date to this timestamp. Format: YYYY-MM-DDT00:00:00Z"),
       sort: z.enum(["updateDate+asc", "updateDate+desc"]).optional().describe("Sort order. Value can be updateDate+asc or updateDate+desc (default: updateDate+desc)"),
+      scan_limit: z.number().int().positive().max(BILL_SCAN_MAX).optional().describe(`With query: how many bills to scan for title matches (default ${BILL_SCAN_DEFAULT}, max ${BILL_SCAN_MAX})`),
     }),
-    execute: async ({ query, congress, bill_type, limit, offset, fromDateTime, toDateTime, sort }) => {
-      const data = await searchBills({ query, congress, bill_type, limit, offset, fromDateTime, toDateTime, sort });
+    execute: async ({ query, congress, bill_type, limit, offset, fromDateTime, toDateTime, sort, scan_limit }) => {
+      const data = await searchBills({ query, congress, bill_type, limit, offset, fromDateTime, toDateTime, sort, scanLimit: scan_limit });
       const bills = data.bills;
+      const coverage = query && data.scanned !== undefined
+        ? data.exhausted
+          ? ` (scanned all ${data.scanned} bills in range)`
+          : ` (scanned the ${data.scanned} most recently updated bills; older bills not checked. Narrow with congress, bill_type or fromDateTime/toDateTime, or raise scan_limit)`
+        : "";
       if (!bills.length) {
-        return emptyResponse(query ? `No bills found matching "${query}".` : "No bills found.");
+        return emptyResponse(query ? `No bill titles matched "${query}"${coverage}.` : "No bills found.");
       }
       return listResponse(
-        `Bill search${query ? ` "${query}"` : ""}${congress ? ` (${congress}th Congress)` : ""}: ${bills.length} results`,
+        `Bill search${query ? ` "${query}"` : ""}${congress ? ` (${congress}th Congress)` : ""}: ${bills.length} results${coverage}`,
         { items: bills.map(summarizeBill) },
       );
     },

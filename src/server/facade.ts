@@ -335,6 +335,23 @@ export async function validateToolArgs(
   const schema = (tool as ValidatableTool).parameters;
   if (!schema) return { value: args };
 
+  // Zod objects silently strip keys they don't declare. For a search tool
+  // that turns a misnamed filter ({query: ...} where the tool takes
+  // {keyword: ...}) into an UNFILTERED result that looks like a real answer,
+  // which is worse than an error. Reject unknown keys and name the valid ones.
+  const shape = (schema as { shape?: Record<string, unknown> }).shape;
+  if (shape && typeof shape === "object") {
+    const known = Object.keys(shape);
+    const unknown = Object.keys(args).filter(k => !Object.hasOwn(shape, k));
+    if (unknown.length) {
+      return {
+        error:
+          `Error: invalid ${argName} for '${label}': unknown parameter(s) ${unknown.map(k => `'${k}'`).join(", ")}. ` +
+          `Accepted parameters: ${known.length ? known.join(", ") : "(none)"}.`,
+      };
+    }
+  }
+
   const parsed = await schema["~standard"].validate(args);
   if (parsed.issues) {
     const friendly = parsed.issues

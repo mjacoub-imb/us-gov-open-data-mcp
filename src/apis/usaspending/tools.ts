@@ -13,6 +13,7 @@ import {
   agencyOverview,
   currentFiscalYear,
   awardTypes,
+  DEFAULT_AWARD_GROUP,
   agencyCodes,
 } from "./sdk.js";
 import { tableResponse, timeseriesResponse, listResponse, recordResponse, emptyResponse } from "../../shared/response.js";
@@ -23,12 +24,12 @@ export const tools: Tool<any, any>[] = [
     description:
       "Search federal spending awards (contracts, grants, loans, direct payments). " +
       "Filter by keyword, agency, recipient, date range, award type, and amount.\n\n" +
-      "Award type groups: 'contracts', 'grants', 'loans', 'direct_payments'. " +
-      "Or use codes: 'A,B,C,D' (contracts), '02,03,04,05' (grants), '07,08' (loans), '06,10' (direct payments)",
+      "Award type groups: 'contracts' (default), 'grants', 'loans', 'direct_payments'. The API searches one group " +
+      "per call, so run separate calls to cover more than one group.",
     annotations: { title: "USAspending: Search Awards", readOnlyHint: true },
     parameters: z.object({
       keyword: z.string().optional().describe("Keyword to search across award descriptions and recipient names"),
-      award_type: z.enum(["contracts", "grants", "loans", "direct_payments"]).optional().describe("Award type filter"),
+      award_type: z.enum(["contracts", "grants", "loans", "direct_payments"]).optional().describe("Award type group (default: contracts). One group per call"),
       agency: z.string().optional().describe("Awarding agency name, e.g. 'Department of Defense'"),
       recipient: z.string().optional().describe("Recipient/company name to search for"),
       state: z.string().optional().describe("Two-letter state code, e.g. 'CA', 'TX'"),
@@ -49,8 +50,10 @@ export const tools: Tool<any, any>[] = [
       });
       if (!data.awards.length) return emptyResponse("No awards found matching the criteria.");
       return listResponse(
-        `USAspending award search: ${data.total} total results, showing ${data.awards.length}`,
-        { items: data.awards, total: data.total },
+        `USAspending award search (${award_type ?? DEFAULT_AWARD_GROUP}): showing ${data.awards.length}` +
+          (data.total !== null ? ` of ${data.total}` : "") +
+          (data.hasNext ? ` (more results available: request page ${(page ?? 1) + 1})` : " (no further pages)"),
+        { items: data.awards, ...(data.total !== null ? { total: data.total } : {}) },
       );
     },
   },
