@@ -109,13 +109,42 @@ export const congressNumbers = {
 
 // ─── Public API ──────────────────────────────────────────────────────
 
+/** Default and maximum number of bills scanned for a keyword search. */
+export const BILL_SCAN_DEFAULT = 1000;
+export const BILL_SCAN_MAX = 2500;
+const BILL_PAGE_SIZE = 250; // Congress.gov API's per-request maximum
+
 /**
- * Search/list bills by congress number and/or bill type.
+ * Keep the bills whose title contains every term of `query` (case-insensitive,
+ * AND semantics). A quoted phrase ("pipeline safety") is matched as one term.
  *
- * NOTE: The Congress.gov API v3 does NOT support text/keyword search on the /bill endpoint.
- * The `query` parameter is accepted but used for client-side title filtering only.
- * To find specific bills, use `getBillDetails()` with known bill numbers, or browse
- * by congress/bill_type and filter results.
+ * AND, not OR: with OR, "pipeline safety" matched every bill with "safety"
+ * anywhere in its title, burying the relevant ones.
+ */
+export function filterBillsByQuery<T extends { title?: string }>(bills: T[], query: string): T[] {
+  const terms: string[] = [];
+  const re = /"([^"]+)"|(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(query.toLowerCase())) !== null) {
+    const t = (m[1] ?? m[2]).trim();
+    if (t) terms.push(t);
+  }
+  if (!terms.length) return bills;
+  return bills.filter(b => {
+    const title = (b.title ?? "").toLowerCase();
+    return terms.every(t => title.includes(t));
+  });
+}
+
+/**
+ * List or keyword-search bills.
+ *
+ * The Congress.gov API has no text search. A keyword query is therefore
+ * answered by paging through bills (most recently updated first, 250 per
+ * request) and matching titles locally, up to `scanLimit` bills. Earlier this
+ * scanned only `limit * 5` (100 by default) bills, so most topical searches
+ * came back empty. `scanned` reports how many bills were actually checked so
+ * callers can tell "no match" from "not reached".
  */
 export async function searchBills(opts: {
   query?: string;
@@ -126,7 +155,14 @@ export async function searchBills(opts: {
   fromDateTime?: string;
   toDateTime?: string;
   sort?: string;
-} = {}): Promise<{ bills: CongressBill[] }> {
+  scanLimit?: number;
+} = {}): Promise<{
+  bills: CongressBill[];
+  scanned?: number;
+  exhausted?: boolean;
+  nextOffset?: number;
+  stoppedBy?: ScanStop;
+}> {
   let path: string;
   if (opts.congress) {
     path = `/bill/${opts.congress}`;
@@ -136,32 +172,78 @@ export async function searchBills(opts: {
     path = "/bill";
   }
 
-  // Fetch more if we need to filter client-side
-  const fetchLimit = opts.query ? Math.min((opts.limit ?? 20) * 5, 250) : (opts.limit ?? 20);
-
-  const params = qp({
-    limit: fetchLimit,
-    offset: opts.offset ?? 0,
+  const limit = opts.limit ?? 20;
+  const baseParams = {
     sort: opts.sort ?? "updateDate+desc",
     fromDateTime: opts.fromDateTime,
     toDateTime: opts.toDateTime,
-  });
+  };
 
-  const res = await api.get<{ bills?: CongressBill[] }>(path, params);
-
-  let bills = res.bills ?? [];
-
-  // Client-side keyword filtering since the API doesn't support text search
-  if (opts.query) {
-    const terms = opts.query.toLowerCase().split(/\s+/).filter(Boolean);
-    bills = bills.filter(b => {
-      const title = (b.title ?? "").toLowerCase();
-      return terms.some(t => title.includes(t));
-    });
-    bills = bills.slice(0, opts.limit ?? 20);
+  if (!opts.query) {
+    const res = await api.get<{ bills?: CongressBill[] }>(
+      path,
+      qp({ ...baseParams, limit, offset: opts.offset ?? 0 }),
+    );
+    return { bills: res.bills ?? [] };
   }
 
-  return { bills };
+  const scanLimit = Math.min(Math.max(opts.scanLimit ?? BILL_SCAN_DEFAULT, 1), BILL_SCAN_MAX);
+  const result = await scanForMatches(
+    (offset, size) =>
+      api.get<{ bills?: CongressBill[] }>(path, qp({ ...baseParams, limit: size, offset })).then(r => r.bills ?? []),
+    opts.query,
+    { limit, scanLimit, startOffset: opts.offset ?? 0 },
+  );
+  return { ...result, bills: result.matches };
+}
+
+/** Why a keyword scan stopped. */
+export type ScanStop = "limit_reached" | "scan_cap" | "exhausted";
+
+/**
+ * Page through bills calling `fetchPage(offset, size)` and collect title
+ * matches until `limit` matches are found, `scanLimit` bills have been
+ * checked, or the listing runs out.
+ *
+ * `nextOffset` is the listing offset of the first bill NOT yet checked, so a
+ * follow-up call with `offset: nextOffset` continues exactly where this one
+ * left off, even when the limit was hit partway through a page. (Passing the
+ * number of matches as `offset` would skip bills, not matches.)
+ */
+export async function scanForMatches<T extends { title?: string }>(
+  fetchPage: (offset: number, size: number) => Promise<T[]>,
+  query: string,
+  opts: { limit: number; scanLimit: number; startOffset?: number },
+): Promise<{ matches: T[]; scanned: number; nextOffset: number; stoppedBy: ScanStop; exhausted: boolean }> {
+  let offset = opts.startOffset ?? 0;
+  let scanned = 0;
+  const matches: T[] = [];
+
+  while (scanned < opts.scanLimit) {
+    const pageSize = Math.min(BILL_PAGE_SIZE, opts.scanLimit - scanned);
+    const page = await fetchPage(offset, pageSize);
+    for (let i = 0; i < page.length; i++) {
+      if (filterBillsByQuery([page[i]], query).length) {
+        matches.push(page[i]);
+        if (matches.length >= opts.limit) {
+          const checked = i + 1;
+          return {
+            matches,
+            scanned: scanned + checked,
+            nextOffset: offset + checked,
+            stoppedBy: "limit_reached",
+            exhausted: false,
+          };
+        }
+      }
+    }
+    scanned += page.length;
+    offset += page.length;
+    if (page.length < pageSize) {
+      return { matches, scanned, nextOffset: offset, stoppedBy: "exhausted", exhausted: true };
+    }
+  }
+  return { matches, scanned, nextOffset: offset, stoppedBy: "scan_cap", exhausted: false };
 }
 
 /** Get detailed information about a specific bill, including cosponsors with party breakdown. */

@@ -97,9 +97,10 @@ export const tools: Tool<any, any>[] = [
       end_date: z.string().optional().describe("End date YYYY-MM-DD"),
       per_page: z.number().int().positive().max(100).default(20).describe("Results per page (default: 20)"),
       significant: z.boolean().optional().describe("Only show significant/major rules (true/false)"),
+      order: z.enum(["relevance", "newest", "oldest"]).optional().describe("Sort order (default: relevance when keyword is set, otherwise newest)"),
     }),
-    execute: async ({ keyword, doc_type, agency, start_date, end_date, per_page, significant }) => {
-      const data = await searchRules({ keyword, doc_type, agency, start_date, end_date, per_page, significant });
+    execute: async ({ keyword, doc_type, agency, start_date, end_date, per_page, significant, order }) => {
+      const data = await searchRules({ keyword, doc_type, agency, start_date, end_date, per_page, significant, order });
       const results = data.results ?? [];
       if (!results.length) return emptyResponse("No rules/notices found.");
       return listResponse(

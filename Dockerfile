@@ -36,10 +36,14 @@ ENV TOOL_MODE=grouped
 #   epa                environmental compliance/permitting exposure
 #   nrel               clean-energy/renewables siting data
 #   usgs               geological/hazard data for site diligence
+#   socrata            state/city open-data portals (curated allowlist, see
+#                      STATE_PORTALS/CITY_PORTALS); tier-1 in the research
+#                      methodology. Works without SOCRATA_APP_TOKEN, but with
+#                      tighter upstream throttling; set one in Railway if hit.
 #
 # `congress` alone is ~22K chars of the ~80K preamble (71 operations across 5
 # facades) — it is the first thing to cut if more headroom is needed.
-ENV MODULES=sec,eia,bea,usaspending,congress,fred,census,treasury,bts,federal-register,epa,nrel,usgs,regulations
+ENV MODULES=sec,eia,bea,usaspending,congress,fred,census,treasury,bts,federal-register,epa,nrel,usgs,regulations,socrata
 # `congress` is loaded only to track infrastructure/energy legislation STATUS,
 # which congress_bills covers on its own (bill text, status, sponsors). The
 # other four facades are a different job and are not part of the deal workflow:

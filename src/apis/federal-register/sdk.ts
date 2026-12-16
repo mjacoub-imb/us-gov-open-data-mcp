@@ -143,11 +143,16 @@ export async function searchRules(opts: {
   end_date?: string;
   per_page?: number;
   significant?: boolean;
+  order?: "relevance" | "newest" | "oldest";
 } = {}): Promise<FRSearchResult> {
   const params: Record<string, string | number | undefined> = {
     "conditions[correction]": "0",
     per_page: opts.per_page ?? 20,
-    order: "newest",
+    // conditions[term] is a full-text match over the whole document, so a
+    // two-word query matches thousands of documents. Sorting those by date
+    // put whatever was published today first (e.g. an unrelated FSOC rule
+    // for "transmission planning"); relevance ranks the actual subject first.
+    order: opts.order ?? (opts.keyword ? "relevance" : "newest"),
   };
 
   if (opts.doc_type) params["conditions[type][]"] = opts.doc_type;
