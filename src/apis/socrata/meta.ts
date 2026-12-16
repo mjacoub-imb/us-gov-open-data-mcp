@@ -14,7 +14,7 @@ export default {
   // is what the container deploys. Anything the model must see to route
   // correctly has to stay in sentence one, under that cap. The sentence
   // splitter breaks on ". " only, so the "data.ny.gov" domains are safe.
-  description: "Cross-portal access to 25+ state and city government open-data portals built on Socrata " +
+  description: "Cross-portal access to 20+ state and city government open-data portals built on Socrata " +
     "(data.ny.gov, data.nj.gov, opendata.maryland.gov) — the only source here for STATE budgets, " +
     "appropriations and agency expenditures, plus state/local data no federal API carries. " +
     "Also data.texas.gov, data.cityofchicago.org and others: state Medicaid dashboards, DMV records, " +

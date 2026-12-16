@@ -17,20 +17,26 @@ import { isPrivateOrReservedHost, normalizeHostname as normalizeHostnameShared }
 
 // ─── Known portals (probe-verified — NOT every state runs Socrata) ────
 
-/** State open-data portals confirmed to be Socrata-backed. Not exhaustive — many states use CKAN or other platforms instead (e.g. California, Hawaii, Iowa). */
+/**
+ * State open-data portals confirmed to be Socrata-backed. Not exhaustive — many states use CKAN or other platforms instead (e.g. California, Hawaii, Iowa).
+ *
+ * Re-verified live 2026-12-16 against the Socrata Discovery API. Removed then:
+ * data.illinois.gov and data.michigan.gov (still known to the catalog but 0
+ * datasets returned for any query) and opendata.utah.gov ("Domain not
+ * found"). A dead entry is worse than a missing one: it tells the model the
+ * state is covered, and a single unknown domain in a multi-portal search
+ * 404s the whole request.
+ */
 export const STATE_PORTALS: Record<string, string> = {
   CT: "data.ct.gov",
   DE: "data.delaware.gov",
-  IL: "data.illinois.gov",
   MD: "opendata.maryland.gov",
-  MI: "data.michigan.gov",
   MO: "data.mo.gov",
   NJ: "data.nj.gov",
   NY: "data.ny.gov",
   OR: "data.oregon.gov",
   PA: "data.pa.gov",
   TX: "data.texas.gov",
-  UT: "opendata.utah.gov",
   VT: "data.vermont.gov",
   WA: "data.wa.gov",
   CO: "data.colorado.gov",
@@ -51,7 +57,7 @@ export const CITY_PORTALS: Record<string, string> = {
 
 /** Federal agencies that also happen to run Socrata portals (useful for cross-referencing). */
 export const FEDERAL_PORTALS: Record<string, string> = {
-  "HealthData.gov": "healthdata.gov",
+  // healthdata.gov removed 2026-12-16: the Socrata catalog answers "Domain not found".
 };
 
 // ─── Types ─────────────────────────────────────────────────────────────
