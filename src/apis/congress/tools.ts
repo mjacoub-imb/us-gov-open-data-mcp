@@ -201,7 +201,7 @@ export const tools: Tool<any, any>[] = [
       congress: z.number().int().optional().describe("Congress number (e.g., 119 for 2025-2026, 118 for 2023-2024). Omit to list bills across all congresses"),
       bill_type: z.enum(keysEnum(BILL_TYPES)).optional().describe("Bill type"),
       limit: z.number().int().positive().max(250).default(20).describe("Max results (default: 20)"),
-      offset: z.number().int().optional().describe("Results offset for pagination (default: 0)"),
+      offset: z.number().int().optional().describe("Listing offset (default: 0). For a keyword search, pass the offset the previous result reported to continue where it stopped"),
       fromDateTime: z.string().optional().describe("Filter by update date from this timestamp. Format: YYYY-MM-DDT00:00:00Z"),
       toDateTime: z.string().optional().describe("Filter by update date to this timestamp. Format: YYYY-MM-DDT00:00:00Z"),
       sort: z.enum(["updateDate+asc", "updateDate+desc"]).optional().describe("Sort order. Value can be updateDate+asc or updateDate+desc (default: updateDate+desc)"),
@@ -210,11 +210,19 @@ export const tools: Tool<any, any>[] = [
     execute: async ({ query, congress, bill_type, limit, offset, fromDateTime, toDateTime, sort, scan_limit }) => {
       const data = await searchBills({ query, congress, bill_type, limit, offset, fromDateTime, toDateTime, sort, scanLimit: scan_limit });
       const bills = data.bills;
-      const coverage = query && data.scanned !== undefined
-        ? data.exhausted
-          ? ` (scanned all ${data.scanned} bills in range)`
-          : ` (scanned the ${data.scanned} most recently updated bills; older bills not checked. Narrow with congress, bill_type or fromDateTime/toDateTime, or raise scan_limit)`
-        : "";
+      const order = sort === "updateDate+asc" ? "least recently updated" : "most recently updated";
+      const start = offset ?? 0;
+      let coverage = "";
+      if (query && data.scanned !== undefined) {
+        const range = `checked ${data.scanned} bills (${order} first${start ? `, from offset ${start}` : ""})`;
+        coverage =
+          data.stoppedBy === "limit_reached"
+            ? ` (${range}; stopped at limit. More matches may follow: call again with offset=${data.nextOffset})`
+            : data.stoppedBy === "exhausted"
+              ? ` (${range}; that is every bill in range)`
+              : ` (${range}; scan cap reached. To search further call again with offset=${data.nextOffset}, ` +
+                `raise scan_limit, or narrow with congress, bill_type or fromDateTime/toDateTime)`;
+      }
       if (!bills.length) {
         return emptyResponse(query ? `No bill titles matched "${query}"${coverage}.` : "No bills found.");
       }

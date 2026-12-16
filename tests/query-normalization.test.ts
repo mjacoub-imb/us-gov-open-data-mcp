@@ -18,7 +18,7 @@
 import { describe, it, expect } from "vitest";
 import { parseJsonBody } from "../src/shared/client.js";
 import { toStateFips, normalizeGeo, newestPossibleAcs1Year } from "../src/apis/census/sdk.js";
-import { filterBillsByQuery } from "../src/apis/congress/sdk.js";
+import { filterBillsByQuery, scanForMatches } from "../src/apis/congress/sdk.js";
 
 describe("parseJsonBody", () => {
   it("parses a normal JSON body", () => {
@@ -100,5 +100,31 @@ describe("filterBillsByQuery", () => {
   it("returns everything for a blank query and tolerates missing titles", () => {
     expect(filterBillsByQuery(bills, "   ")).toHaveLength(4);
     expect(filterBillsByQuery([{}, { title: "Pipeline" }], "pipeline")).toEqual([{ title: "Pipeline" }]);
+  });
+});
+
+describe("scanForMatches", () => {
+  // 600 bills; every 10th title mentions "grid".
+  const listing = Array.from({ length: 600 }, (_, i) => ({ id: i, title: i % 10 === 0 ? `Grid bill ${i}` : `Other ${i}` }));
+  const fetchPage = async (offset: number, size: number) => listing.slice(offset, offset + size);
+
+  it("stops at limit mid-page and reports the offset of the next unchecked bill", async () => {
+    const r = await scanForMatches(fetchPage, "grid", { limit: 3, scanLimit: 1000 });
+    expect(r.matches.map(b => b.id)).toEqual([0, 10, 20]);
+    expect(r.stoppedBy).toBe("limit_reached");
+    expect(r.nextOffset).toBe(21);
+  });
+
+  it("continuing from nextOffset yields the next matches with no gaps or repeats", async () => {
+    const first = await scanForMatches(fetchPage, "grid", { limit: 3, scanLimit: 1000 });
+    const second = await scanForMatches(fetchPage, "grid", { limit: 3, scanLimit: 1000, startOffset: first.nextOffset });
+    expect(second.matches.map(b => b.id)).toEqual([30, 40, 50]);
+  });
+
+  it("distinguishes hitting the scan cap from exhausting the listing", async () => {
+    const capped = await scanForMatches(fetchPage, "nomatch", { limit: 5, scanLimit: 300 });
+    expect(capped).toMatchObject({ stoppedBy: "scan_cap", scanned: 300, nextOffset: 300, exhausted: false });
+    const all = await scanForMatches(fetchPage, "nomatch", { limit: 5, scanLimit: 2500 });
+    expect(all).toMatchObject({ stoppedBy: "exhausted", scanned: 600, exhausted: true });
   });
 });

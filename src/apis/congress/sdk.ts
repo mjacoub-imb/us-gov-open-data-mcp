@@ -156,7 +156,13 @@ export async function searchBills(opts: {
   toDateTime?: string;
   sort?: string;
   scanLimit?: number;
-} = {}): Promise<{ bills: CongressBill[]; scanned?: number; exhausted?: boolean }> {
+} = {}): Promise<{
+  bills: CongressBill[];
+  scanned?: number;
+  exhausted?: boolean;
+  nextOffset?: number;
+  stoppedBy?: ScanStop;
+}> {
   let path: string;
   if (opts.congress) {
     path = `/bill/${opts.congress}`;
@@ -182,28 +188,62 @@ export async function searchBills(opts: {
   }
 
   const scanLimit = Math.min(Math.max(opts.scanLimit ?? BILL_SCAN_DEFAULT, 1), BILL_SCAN_MAX);
-  let offset = opts.offset ?? 0;
-  let scanned = 0;
-  let exhausted = false;
-  const matches: CongressBill[] = [];
+  const result = await scanForMatches(
+    (offset, size) =>
+      api.get<{ bills?: CongressBill[] }>(path, qp({ ...baseParams, limit: size, offset })).then(r => r.bills ?? []),
+    opts.query,
+    { limit, scanLimit, startOffset: opts.offset ?? 0 },
+  );
+  return { ...result, bills: result.matches };
+}
 
-  while (scanned < scanLimit && matches.length < limit) {
-    const pageSize = Math.min(BILL_PAGE_SIZE, scanLimit - scanned);
-    const res = await api.get<{ bills?: CongressBill[] }>(
-      path,
-      qp({ ...baseParams, limit: pageSize, offset }),
-    );
-    const page = res.bills ?? [];
+/** Why a keyword scan stopped. */
+export type ScanStop = "limit_reached" | "scan_cap" | "exhausted";
+
+/**
+ * Page through bills calling `fetchPage(offset, size)` and collect title
+ * matches until `limit` matches are found, `scanLimit` bills have been
+ * checked, or the listing runs out.
+ *
+ * `nextOffset` is the listing offset of the first bill NOT yet checked, so a
+ * follow-up call with `offset: nextOffset` continues exactly where this one
+ * left off, even when the limit was hit partway through a page. (Passing the
+ * number of matches as `offset` would skip bills, not matches.)
+ */
+export async function scanForMatches<T extends { title?: string }>(
+  fetchPage: (offset: number, size: number) => Promise<T[]>,
+  query: string,
+  opts: { limit: number; scanLimit: number; startOffset?: number },
+): Promise<{ matches: T[]; scanned: number; nextOffset: number; stoppedBy: ScanStop; exhausted: boolean }> {
+  let offset = opts.startOffset ?? 0;
+  let scanned = 0;
+  const matches: T[] = [];
+
+  while (scanned < opts.scanLimit) {
+    const pageSize = Math.min(BILL_PAGE_SIZE, opts.scanLimit - scanned);
+    const page = await fetchPage(offset, pageSize);
+    for (let i = 0; i < page.length; i++) {
+      if (filterBillsByQuery([page[i]], query).length) {
+        matches.push(page[i]);
+        if (matches.length >= opts.limit) {
+          const checked = i + 1;
+          return {
+            matches,
+            scanned: scanned + checked,
+            nextOffset: offset + checked,
+            stoppedBy: "limit_reached",
+            exhausted: false,
+          };
+        }
+      }
+    }
     scanned += page.length;
     offset += page.length;
-    matches.push(...filterBillsByQuery(page, opts.query));
     if (page.length < pageSize) {
-      exhausted = true;
-      break;
+      return { matches, scanned, nextOffset: offset, stoppedBy: "exhausted", exhausted: true };
     }
   }
-
-  return { bills: matches.slice(0, limit), scanned, exhausted };
+  return { matches, scanned, nextOffset: offset, stoppedBy: "scan_cap", exhausted: false };
 }
 
 /** Get detailed information about a specific bill, including cosponsors with party breakdown. */
